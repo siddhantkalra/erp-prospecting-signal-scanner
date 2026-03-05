@@ -163,6 +163,7 @@ def scan_jobs() -> list[dict]:
     os.makedirs("output", exist_ok=True)
     seen_urls: set[str] = set()
     results: list[dict] = []
+    today = datetime.now().strftime("%Y-%m-%d")
 
     for signal_type, queries in JOB_QUERIES.items():
         label = SIGNAL_LABELS.get(signal_type, signal_type)
@@ -195,6 +196,7 @@ def scan_jobs() -> list[dict]:
                         "company":      company,
                         "job_url":      url,
                         "snippet":      snippet,
+                        "scan_date":    today,
                         # Enrichment fields — filled in next pass
                         "company_website":  "",
                         "decision_maker":   "",
@@ -232,7 +234,7 @@ def scan_jobs() -> list[dict]:
 
     fieldnames = [
         "signal_type", "signal_label", "job_query", "job_title",
-        "company", "job_url", "snippet",
+        "company", "job_url", "snippet", "scan_date",
         "company_website", "decision_maker", "dm_title",
         "dm_linkedin_url", "enrichment_notes",
     ]

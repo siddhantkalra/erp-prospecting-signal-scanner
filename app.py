@@ -428,6 +428,10 @@ function initRedditTable() {
         formatter(cell) { return `<span style="color:#8b949e">${cell.getValue()}</span>`; }
       },
       {
+        title: "Link", field: "url", width: 75, hozAlign: "center",
+        formatter(cell) { return linkBtn(cell.getValue(), "↗ Post"); }
+      },
+      {
         title: "▲", field: "upvotes", sorter: "number", width: 60, hozAlign: "center",
         formatter(cell) { return `<span style="color:#d29922">${cell.getValue()}</span>`; }
       },
@@ -484,6 +488,14 @@ function initJobsTable() {
       {
         title: "Website", field: "company_website", width: 90, hozAlign: "center",
         formatter(cell) { return linkBtn(cell.getValue(), "↗ Web"); }
+      },
+      {
+        title: "Date", field: "scan_date", width: 95, hozAlign: "center",
+        formatter(cell) { return `<span style="color:#8b949e">${cell.getValue() || "—"}</span>`; }
+      },
+      {
+        title: "Link", field: "job_url", width: 75, hozAlign: "center",
+        formatter(cell) { return linkBtn(cell.getValue(), "↗ Job"); }
       },
       {
         title: "Notes", field: "enrichment_notes", width: 200,
@@ -614,6 +626,7 @@ async function loadResults(type) {
     }
 
     tables[type].setData(rows);
+    setTimeout(() => { if (tables[type]) tables[type].redraw(true); }, 150);
     document.getElementById("last-updated").textContent =
       `Last loaded: ${new Date().toLocaleTimeString()}`;
     log(`Loaded ${rows.length} results from ${data.file}`, "ok");
