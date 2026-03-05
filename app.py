@@ -678,7 +678,7 @@ function switchTab(type) {
   document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
   document.getElementById(`tab-${type}`).classList.add("active");
   document.getElementById(`panel-${type}`).classList.add("active");
-  if (tables[type]) setTimeout(() => tables[type].redraw(true), 10);
+  if (tables[type]) setTimeout(() => tables[type].redraw(true), 50);
 }
 
 // ─── Filters ──────────────────────────────────────────────────────────────────
@@ -828,8 +828,10 @@ async function loadResults(type) {
       else                   initJobsTable();
     }
 
-    tables[type].setData(rows);
-    setTimeout(() => { if (tables[type]) tables[type].redraw(true); }, 150);
+    tables[type].setData(rows).then(() => {
+      tables[type].redraw(true);
+      setTimeout(() => { if (tables[type]) tables[type].redraw(true); }, 200);
+    });
     document.getElementById("last-updated").textContent =
       `Last loaded: ${new Date().toLocaleTimeString()}`;
     log(`Loaded ${rows.length} results from ${data.file}`, "ok");
