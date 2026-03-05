@@ -14,8 +14,9 @@ import subprocess
 from flask import Flask, Response, jsonify, send_file
 
 app = Flask(__name__)
-BASE_DIR    = os.path.dirname(os.path.abspath(__file__))
-OUTPUT_DIR  = os.path.join(BASE_DIR, "output")
+BASE_DIR      = os.path.dirname(os.path.abspath(__file__))
+OUTPUT_DIR    = os.path.join(BASE_DIR, "output")
+running_procs = {}   # tracks active subprocesses keyed by scanner name
 
 # ─── Routes ───────────────────────────────────────────────────────────────────
 
@@ -39,9 +40,11 @@ def run_scanner(scanner):
             cwd=BASE_DIR,
             bufsize=1,
         )
+        running_procs[scanner] = proc
         for line in proc.stdout:
             yield f"data: {json.dumps({'line': line.rstrip()})}\n\n"
         proc.wait()
+        running_procs.pop(scanner, None)
         yield f"data: {json.dumps({'done': True, 'code': proc.returncode})}\n\n"
 
     return Response(
@@ -74,6 +77,15 @@ def export(scanner):
     if not files:
         return "No results yet", 404
     return send_file(files[0], as_attachment=True)
+
+@app.route("/stop/<scanner>")
+def stop_scanner(scanner):
+    proc = running_procs.get(scanner)
+    if proc and proc.poll() is None:
+        proc.terminate()
+        running_procs.pop(scanner, None)
+        return jsonify({"stopped": True})
+    return jsonify({"stopped": False})
 
 
 # ─── Frontend ─────────────────────────────────────────────────────────────────
@@ -181,6 +193,10 @@ html, body { height: 100%; font-family: -apple-system, BlinkMacSystemFont, 'Sego
               color: var(--text); padding: 5px 11px; border-radius: 5px;
               cursor: pointer; font-size: 12px; display: flex; align-items: center; gap: 4px; }
 .export-btn:hover { border-color: var(--green); color: var(--green); }
+.stop-btn { display: none; width: 100%; background: #2d1a1a; border: 1px solid var(--red);
+            color: var(--red); padding: 6px 10px; border-radius: 6px; cursor: pointer;
+            font-size: 12px; font-weight: 500; margin-top: 4px; transition: background .15s; }
+.stop-btn:hover { background: #3d2020; }
 
 /* ── Panels ── */
 .panel        { display: none; flex-direction: column; flex: 1; overflow: hidden; min-height: 0; }
@@ -245,10 +261,11 @@ html, body { height: 100%; font-family: -apple-system, BlinkMacSystemFont, 'Sego
           <span style="font-size:15px">📡</span>
           <div class="btn-content">
             <div class="btn-name">Reddit Scanner</div>
-            <div class="btn-meta">63 keywords · ~1 min</div>
+            <div class="btn-meta">63 keywords · ~2.5 min</div>
           </div>
           <span class="btn-dot dot-idle" id="dot-reddit">●</span>
         </button>
+        <button class="stop-btn" id="stop-reddit" onclick="stopScan('reddit')">⬛ Stop Reddit Scanner</button>
 
         <button class="scan-btn" id="btn-jobs" onclick="startScan('jobs')">
           <span style="font-size:15px">💼</span>
@@ -258,6 +275,7 @@ html, body { height: 100%; font-family: -apple-system, BlinkMacSystemFont, 'Sego
           </div>
           <span class="btn-dot dot-idle" id="dot-jobs">●</span>
         </button>
+        <button class="stop-btn" id="stop-jobs" onclick="stopScan('jobs')">⬛ Stop Job Scanner</button>
       </div>
 
       <div class="log-wrap">
@@ -538,11 +556,13 @@ function applyFilters(type) {
 
 // ─── Scanner ──────────────────────────────────────────────────────────────────
 function startScan(type) {
-  const btn  = document.getElementById(`btn-${type}`);
-  const dot  = document.getElementById(`dot-${type}`);
+  const btn     = document.getElementById(`btn-${type}`);
+  const dot     = document.getElementById(`dot-${type}`);
+  const stopBtn = document.getElementById(`stop-${type}`);
 
   btn.disabled = true;
   btn.classList.add("running");
+  stopBtn.style.display = "block";
   dot.className = "btn-dot dot-running pulsing";
   dot.textContent = "●";
 
@@ -557,6 +577,7 @@ function startScan(type) {
       es.close();
       btn.disabled = false;
       btn.classList.remove("running");
+      stopBtn.style.display = "none";
       if (d.code === 0) {
         dot.className = "btn-dot dot-done";
         log("✓ Complete — loading results…", "ok");
@@ -580,9 +601,24 @@ function startScan(type) {
     es.close();
     btn.disabled = false;
     btn.classList.remove("running");
+    stopBtn.style.display = "none";
     dot.className = "btn-dot dot-error";
     log("Connection error", "err");
   };
+}
+
+async function stopScan(type) {
+  const btn     = document.getElementById(`btn-${type}`);
+  const dot     = document.getElementById(`dot-${type}`);
+  const stopBtn = document.getElementById(`stop-${type}`);
+  log(`Stopping ${type} scanner…`, "err");
+  await fetch(`/stop/${type}`);
+  btn.disabled = false;
+  btn.classList.remove("running");
+  stopBtn.style.display = "none";
+  dot.className = "btn-dot dot-idle";
+  dot.textContent = "●";
+  log("Stopped.", "err");
 }
 
 // ─── Log ──────────────────────────────────────────────────────────────────────

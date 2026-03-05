@@ -35,7 +35,7 @@ SIGNAL_LABELS = {
     "bad_netsuite_partner":    "Unhappy with NetSuite Partner",
 }
 
-HEADERS = {"User-Agent": "Mozilla/5.0 ERP-Signal-Scanner/1.0"}
+HEADERS = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
 
 # All target subreddits joined for a single multi-sub search per keyword
 MULTI_SUB = "+".join(SUBREDDITS)
@@ -120,7 +120,7 @@ def scan_reddit() -> list[dict]:
                 batch += 1
 
             print(f"{batch} new posts", flush=True)
-            time.sleep(1)
+            time.sleep(2.5)
 
     results.sort(key=lambda x: x["relevance_score"], reverse=True)
 
