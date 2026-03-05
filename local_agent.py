@@ -34,6 +34,7 @@ import threading
 import time
 from glob import glob
 from pathlib import Path
+from typing import Optional, Set
 
 import requests
 
@@ -45,14 +46,14 @@ SCRIPT_DIR          = Path(__file__).parent
 
 # ── HTTP helpers ──────────────────────────────────────────────────────────────
 
-def _post(url: str, **kwargs) -> requests.Response | None:
+def _post(url: str, **kwargs) -> Optional[requests.Response]:
     try:
         return requests.post(url, timeout=15, **kwargs)
     except Exception as e:
         print(f"  [agent] POST failed {url}: {e}")
         return None
 
-def _get(url: str, **kwargs) -> requests.Response | None:
+def _get(url: str, **kwargs) -> Optional[requests.Response]:
     try:
         return requests.get(url, timeout=10, **kwargs)
     except Exception as e:
@@ -163,7 +164,7 @@ def main() -> None:
     print("  ╚══════════════════════════════════════════════╝")
     print()
 
-    active_jobs: set[str] = set()
+    active_jobs: Set[str] = set()
 
     while True:
         resp = _get(f"{url}/api/jobs/pending")
