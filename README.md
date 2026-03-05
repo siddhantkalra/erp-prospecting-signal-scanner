@@ -35,8 +35,8 @@ All results surface in a sortable, filterable table with one-click CSV export.
 
 ```bash
 # 1. Clone the repo
-git clone https://github.com/YOUR_USERNAME/erp-prospecting-signal-scanner.git
-cd erp-prospecting-signal-scanner
+git clone https://github.com/siddhantkalra/sales-prospecting-signal-scanner.git
+cd sales-prospecting-signal-scanner
 
 # 2. Install dependencies
 pip3 install -r requirements.txt
@@ -91,7 +91,7 @@ Railway gives you a permanent URL your whole team can access — always-on, no l
 git init
 git add .
 git commit -m "initial commit"
-git remote add origin https://github.com/YOUR_USERNAME/erp-prospecting-signal-scanner.git
+git remote add origin https://github.com/siddhantkalra/sales-prospecting-signal-scanner.git
 git push -u origin main
 ```
 
@@ -116,7 +116,7 @@ Railway dashboard → your service → **Settings** → **Domains**.
 ## Project Structure
 
 ```
-erp-prospecting-signal-scanner/
+sales-prospecting-signal-scanner/
 ├── app.py               # Flask app + full frontend (single file)
 ├── reddit_scanner.py    # Reddit signal scanner
 ├── job_scanner.py       # Job posting scanner + enrichment
