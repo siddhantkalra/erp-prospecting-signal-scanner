@@ -9,14 +9,19 @@ import csv
 import glob
 import json
 import os
+import queue
 import subprocess
+import threading
+import time as time_module
+import uuid
 
-from flask import Flask, Response, jsonify, send_file
+from flask import Flask, Response, jsonify, request, send_file
 
 app = Flask(__name__)
 BASE_DIR      = os.path.dirname(os.path.abspath(__file__))
 OUTPUT_DIR    = os.path.join(BASE_DIR, "output")
 running_procs = {}   # tracks active subprocesses keyed by scanner name
+jobs        = {}     # remote job queue: {job_id: {scanner, status, logs, ...}}
 
 # ─── Routes ───────────────────────────────────────────────────────────────────
 
@@ -41,8 +46,25 @@ def run_scanner(scanner):
             bufsize=1,
         )
         running_procs[scanner] = proc
-        for line in proc.stdout:
-            yield f"data: {json.dumps({'line': line.rstrip()})}\n\n"
+
+        # Read stdout in a background thread so we can send heartbeats
+        # while the subprocess is silent (prevents Railway proxy timeout)
+        q = queue.Queue()
+        def _reader():
+            for line in proc.stdout:
+                q.put(line)
+            q.put(None)  # sentinel
+        threading.Thread(target=_reader, daemon=True).start()
+
+        while True:
+            try:
+                line = q.get(timeout=20)   # send heartbeat every 20s of silence
+                if line is None:
+                    break
+                yield f"data: {json.dumps({'line': line.rstrip()})}\n\n"
+            except queue.Empty:
+                yield f"data: {json.dumps({'ping': True})}\n\n"
+
         proc.wait()
         running_procs.pop(scanner, None)
         yield f"data: {json.dumps({'done': True, 'code': proc.returncode})}\n\n"
@@ -80,12 +102,132 @@ def export(scanner):
 
 @app.route("/stop/<scanner>")
 def stop_scanner(scanner):
+    # Local subprocess mode
     proc = running_procs.get(scanner)
     if proc and proc.poll() is None:
         proc.terminate()
         running_procs.pop(scanner, None)
         return jsonify({"stopped": True})
+    # Remote agent mode — cancel any queued/running job for this scanner
+    for jid, j in jobs.items():
+        if j["scanner"] == scanner and j["status"] in ("pending", "running"):
+            j["status"]    = "error"
+            j["exit_code"] = -1
+            return jsonify({"stopped": True})
     return jsonify({"stopped": False})
+
+
+# ─── Remote Job Queue API ─────────────────────────────────────────────────────
+
+@app.route("/api/trigger/<scanner>", methods=["POST"])
+def trigger_scan(scanner):
+    """Browser calls this when user clicks a scan button."""
+    if scanner not in ("reddit", "jobs"):
+        return jsonify({"error": "Unknown scanner"}), 404
+    job_id = str(uuid.uuid4())[:8]
+    jobs[job_id] = {
+        "scanner":     scanner,
+        "status":      "pending",   # pending → running → done / error
+        "logs":        [],
+        "exit_code":   None,
+        "result_file": None,
+        "started_at":  time_module.time(),
+    }
+    return jsonify({"job_id": job_id})
+
+@app.route("/api/jobs/pending")
+def get_pending_jobs():
+    """Local agent polls this to discover work."""
+    pending = [
+        {"job_id": jid, "scanner": j["scanner"]}
+        for jid, j in jobs.items()
+        if j["status"] == "pending"
+    ]
+    return jsonify(pending)
+
+@app.route("/api/jobs/<job_id>/start", methods=["POST"])
+def start_job(job_id):
+    """Local agent calls this once it begins running the scan."""
+    if job_id not in jobs:
+        return jsonify({"error": "Not found"}), 404
+    jobs[job_id]["status"] = "running"
+    return jsonify({"ok": True})
+
+@app.route("/api/jobs/<job_id>/log", methods=["POST"])
+def post_log(job_id):
+    """Local agent streams log lines here as they arrive."""
+    if job_id not in jobs:
+        return jsonify({"error": "Not found"}), 404
+    data = request.get_json() or {}
+    jobs[job_id]["logs"].append(data.get("line", ""))
+    return jsonify({"ok": True})
+
+@app.route("/api/jobs/<job_id>/complete", methods=["POST"])
+def complete_job(job_id):
+    """Local agent calls this when the scan finishes."""
+    if job_id not in jobs:
+        return jsonify({"error": "Not found"}), 404
+    data = request.get_json() or {}
+    jobs[job_id]["status"]      = "done" if data.get("success") else "error"
+    jobs[job_id]["exit_code"]   = data.get("exit_code", 0)
+    jobs[job_id]["result_file"] = data.get("result_file")
+    return jsonify({"ok": True})
+
+@app.route("/api/jobs/<job_id>/upload", methods=["POST"])
+def upload_result(job_id):
+    """Local agent POSTs the output CSV here after the scan completes."""
+    if job_id not in jobs:
+        return jsonify({"error": "Not found"}), 404
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "No file attached"}), 400
+    dest = os.path.join(OUTPUT_DIR, f.filename)
+    f.save(dest)
+    return jsonify({"ok": True, "saved": f.filename})
+
+@app.route("/api/jobs/<job_id>/cancel", methods=["POST"])
+def cancel_job(job_id):
+    """Browser calls this when user clicks Stop."""
+    j = jobs.get(job_id)
+    if j and j["status"] in ("pending", "running"):
+        j["status"]    = "error"
+        j["exit_code"] = -1
+    return jsonify({"ok": True})
+
+@app.route("/api/jobs/<job_id>/stream")
+def stream_job(job_id):
+    """Browser subscribes here to watch logs in real time via SSE."""
+    if job_id not in jobs:
+        return "Not found", 404
+
+    def generate():
+        cursor     = 0
+        hb_counter = 0
+        while True:
+            j = jobs.get(job_id)
+            if not j:
+                return
+            # Push any new log lines
+            while cursor < len(j["logs"]):
+                yield f"data: {json.dumps({'line': j['logs'][cursor]})}\n\n"
+                cursor += 1
+            # Finished?
+            if j["status"] in ("done", "error"):
+                code = j.get("exit_code") or 0
+                yield f"data: {json.dumps({'done': True, 'code': code})}\n\n"
+                return
+            # Heartbeat every ~20 s to keep Railway proxy alive
+            hb_counter += 1
+            if hb_counter >= 40:
+                yield f"data: {json.dumps({'ping': True})}\n\n"
+                hb_counter = 0
+            time_module.sleep(0.5)
+
+    return Response(
+        generate(),
+        mimetype="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # ─── Frontend ─────────────────────────────────────────────────────────────────
@@ -356,6 +498,8 @@ html, body { height: 100%; font-family: -apple-system, BlinkMacSystemFont, 'Sego
 
 <script>
 // ─── Constants ────────────────────────────────────────────────────────────────
+const currentJobId = {};   // type → active job_id (for stop button)
+
 const SIGNAL_COLORS = {
   "Evaluating / Implementing ERP":   "#58a6ff",
   "NetSuite Support / Rescue Needed":"#f85149",
@@ -555,7 +699,7 @@ function applyFilters(type) {
 }
 
 // ─── Scanner ──────────────────────────────────────────────────────────────────
-function startScan(type) {
+async function startScan(type) {
   const btn     = document.getElementById(`btn-${type}`);
   const dot     = document.getElementById(`dot-${type}`);
   const stopBtn = document.getElementById(`stop-${type}`);
@@ -567,12 +711,32 @@ function startScan(type) {
   dot.textContent = "●";
 
   clearLog();
-  log(`Starting ${type} scanner…`, "sep");
+  log(`Triggering ${type} scanner…`, "sep");
 
-  const es = new EventSource(`/run/${type}`);
+  // Queue the job on Railway
+  let job_id;
+  try {
+    const resp = await fetch(`/api/trigger/${type}`, {method: "POST"});
+    const data = await resp.json();
+    job_id = data.job_id;
+    currentJobId[type] = job_id;
+  } catch(e) {
+    log(`Failed to trigger scan: ${e}`, "err");
+    btn.disabled = false;
+    btn.classList.remove("running");
+    stopBtn.style.display = "none";
+    dot.className = "btn-dot dot-error";
+    return;
+  }
+
+  log(`Job ${job_id} queued — waiting for local agent to pick up…`, "sep");
+
+  // Subscribe to live log stream from Railway
+  const es = new EventSource(`/api/jobs/${job_id}/stream`);
 
   es.onmessage = function(e) {
     const d = JSON.parse(e.data);
+    if (d.ping) return;
     if (d.done) {
       es.close();
       btn.disabled = false;
@@ -603,7 +767,7 @@ function startScan(type) {
     btn.classList.remove("running");
     stopBtn.style.display = "none";
     dot.className = "btn-dot dot-error";
-    log("Connection error", "err");
+    log("Connection error — is the local agent running?", "err");
   };
 }
 
@@ -612,13 +776,16 @@ async function stopScan(type) {
   const dot     = document.getElementById(`dot-${type}`);
   const stopBtn = document.getElementById(`stop-${type}`);
   log(`Stopping ${type} scanner…`, "err");
-  await fetch(`/stop/${type}`);
+  const jobId = currentJobId[type];
+  if (jobId) {
+    try { await fetch(`/api/jobs/${jobId}/cancel`, {method: "POST"}); } catch(e) {}
+  }
   btn.disabled = false;
   btn.classList.remove("running");
   stopBtn.style.display = "none";
   dot.className = "btn-dot dot-idle";
   dot.textContent = "●";
-  log("Stopped.", "err");
+  log("Disconnected. Local agent may still be running — results load automatically when done.", "err");
 }
 
 // ─── Log ──────────────────────────────────────────────────────────────────────

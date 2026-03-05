@@ -3,7 +3,7 @@ ERP Job Signal Scanner
 =======================
 Finds job postings that signal a company is evaluating, implementing, struggling
 with, or migrating an ERP. Enriches each result with company info and decision
-maker names via DuckDuckGo web search (no API key required).
+maker names via DuckDuckGo search.
 
 Output: output/job_signals_YYYY-MM-DD.csv
 
@@ -11,7 +11,7 @@ Usage:
     python job_scanner.py
 
 Requirements:
-    pip install ddgs praw
+    pip install ddgs requests
 """
 
 import csv
@@ -20,6 +20,7 @@ import re
 import time
 from datetime import datetime
 
+import requests
 from ddgs import DDGS
 
 from config import JOB_QUERIES, DECISION_MAKER_TITLES
